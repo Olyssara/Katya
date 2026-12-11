@@ -1,0 +1,20 @@
+# Built binaries and generated artifacts
+/bin/
+*.exe
+
+# Local runtime data: vault, database, identities, logs
+/data/
+/.dev/
+
+# Secrets and key material (never commit)
+/.dev-pass.txt
+/node.id
+/node.pub
+/controller.pub
+/recovery.key
+*.pem
+*.key
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db

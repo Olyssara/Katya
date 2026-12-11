@@ -1,0 +1,34 @@
+[Unit]
+Description=Katya Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=katya
+Group=katya
+# The node dials out; it never listens. Enable the systemd watcher with --watch.
+ExecStart=/usr/local/bin/katya-node run --controller 127.0.0.1:8444 --identity /etc/katya/node.id --controller-pin /etc/katya/controller.pub --watch
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/katya
+ReadOnlyPaths=/
+LimitCORE=0
+SupplementaryGroups=systemd-journal
+
+[Install]
+WantedBy=multi-user.target

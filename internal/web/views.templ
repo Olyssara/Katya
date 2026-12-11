@@ -1,0 +1,675 @@
+package web
+
+templ head(title string) {
+	<head>
+		<meta charset="utf-8"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1"/>
+		<title>{ title }</title>
+		<link rel="stylesheet" href="/static/style.css"/>
+		<script src="/static/htmx.min.js" defer></script>
+		<script src="/static/live.js" defer></script>
+	</head>
+}
+
+templ authLayout(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@head(title)
+		<body class="auth">
+			<main class="auth-card">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+templ layout(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@head(title)
+		<body>
+			<header class="topbar">
+				<a class="brand" href="/">Katya</a>
+				<nav class="nav">
+					<a href="/">Overview</a>
+					<a href="/incidents">Incidents</a>
+					<a href="/servers">Servers</a>
+					<a href="/services">Services</a>
+					<a href="/skills">Skills</a>
+					<a href="/mcp">MCP</a>
+					<a href="/plans">Plans</a>
+					<a href="/totp/setup">Two-factor</a>
+					<a href="/settings">Settings</a>
+				</nav>
+			</header>
+			<main class="page">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+templ setupPage(username, errMsg string) {
+	@authLayout("Katya – Setup") {
+		<h1>First-time setup</h1>
+		<p class="muted">Create the first admin account.</p>
+		if errMsg != "" {
+			<p class="error">{ errMsg }</p>
+		}
+		<form method="post" action="/setup">
+			<label>Username
+				<input name="username" value={ username } autocomplete="username" required="required"/>
+			</label>
+			<label>Password
+				<input type="password" name="password" autocomplete="new-password" required="required"/>
+			</label>
+			<label>Confirm password
+				<input type="password" name="confirm" autocomplete="new-password" required="required"/>
+			</label>
+			<button type="submit">Create admin</button>
+		</form>
+	}
+}
+
+templ loginPage(username, errMsg string) {
+	@authLayout("Katya – Sign in") {
+		<h1>Katya</h1>
+		if errMsg != "" {
+			<p class="error">{ errMsg }</p>
+		}
+		<form method="post" action="/login">
+			<label>Username
+				<input name="username" value={ username } autocomplete="username" required="required"/>
+			</label>
+			<label>Password
+				<input type="password" name="password" autocomplete="current-password" required="required"/>
+			</label>
+			<button type="submit">Sign in</button>
+		</form>
+	}
+}
+
+templ totpChallengePage(errMsg, csrf string) {
+	@authLayout("Katya – Two-factor") {
+		<h1>Two-factor authentication</h1>
+		if errMsg != "" {
+			<p class="error">{ errMsg }</p>
+		}
+		<form method="post" action="/login/totp">
+			<input type="hidden" name="csrf" value={ csrf }/>
+			<label>Code
+				<input name="code" inputmode="numeric" autocomplete="one-time-code" required="required"/>
+			</label>
+			<button type="submit">Verify</button>
+		</form>
+	}
+}
+
+templ overviewPage(stats overviewStats) {
+	@layout("Katya – Overview") {
+		<div class="page-head">
+			<h1>Overview</h1>
+			<span class="muted">{ stats.Username } · { stats.Role }</span>
+		</div>
+		<div class="grid">
+			<div class="stat">
+				<span class="stat-label">Servers</span>
+				<span class="stat-value">{ stats.Servers }</span>
+			</div>
+			<div class="stat">
+				<span class="stat-label">Services</span>
+				<span class="stat-value">{ stats.Services }</span>
+			</div>
+			<div class="stat">
+				<span class="stat-label">Open incidents</span>
+				<span class="stat-value">{ stats.OpenIncidents }</span>
+			</div>
+			<div class="stat">
+				<span class="stat-label">Pending plans</span>
+				<span class="stat-value">{ stats.PendingPlans }</span>
+			</div>
+			<div class="stat">
+				<span class="stat-label">Admins</span>
+				<span class="stat-value">{ stats.Admins }</span>
+			</div>
+		</div>
+		<form method="post" action="/logout">
+			<input type="hidden" name="csrf" value={ stats.CSRF }/>
+			<button class="secondary" type="submit">Sign out</button>
+		</form>
+	}
+}
+
+templ mcpPage(rows []mcpRow, csrf, errMsg string) {
+	@layout("Katya – MCP") {
+		<h1>MCP servers</h1>
+		<p class="muted">Tools are namespaced <code>mcp.&lt;server&gt;.&lt;tool&gt;</code> and default to tier T1. They are never enabled as T3.</p>
+		if errMsg != "" {
+			<p class="error">{ errMsg }</p>
+		}
+		if len(rows) == 0 {
+			<p class="empty">No MCP servers configured.</p>
+		} else {
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr>
+							<th>Name</th>
+							<th>Transport</th>
+							<th>Target</th>
+							<th>Status</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, row := range rows {
+							<tr>
+								<td class="mono">{ row.Name }</td>
+								<td>{ row.Transport }</td>
+								<td class="mono">{ row.Target }</td>
+								<td>
+									if row.Enabled {
+										<span class="badge">enabled</span>
+									} else {
+										<span class="badge muted-badge">disabled</span>
+									}
+								</td>
+								<td class="actions">
+									<form method="post" action={ "/mcp/" + formatInt(row.ID) + "/toggle" }>
+										<input type="hidden" name="csrf" value={ csrf }/>
+										<button class="secondary small" type="submit">Toggle</button>
+									</form>
+									<form method="post" action={ "/mcp/" + formatInt(row.ID) + "/delete" }>
+										<input type="hidden" name="csrf" value={ csrf }/>
+										<button class="danger small" type="submit">Delete</button>
+									</form>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		<section class="card">
+			<div class="card-head">
+				<h2>Add MCP server</h2>
+			</div>
+			<form method="post" action="/mcp">
+				<input type="hidden" name="csrf" value={ csrf }/>
+				<label>Name
+					<input name="name" required="required"/>
+				</label>
+				<label>Transport
+					<select name="transport">
+						<option value="stdio">stdio</option>
+						<option value="http">http</option>
+					</select>
+				</label>
+				<label>Target (command for stdio, URL for http)
+					<input name="target" required="required"/>
+				</label>
+				<label>Bearer token (optional)
+					<input type="password" name="token" autocomplete="off"/>
+				</label>
+				<button type="submit">Add server</button>
+			</form>
+		</section>
+	}
+}
+
+templ skillsPage(rows []skillRow, csrf string) {
+	@layout("Katya – Skills") {
+		<h1>Skills</h1>
+		<p class="muted">Skills give the agent knowledge and procedure; they never grant permissions.</p>
+		if len(rows) == 0 {
+			<p class="empty">No skills found.</p>
+		} else {
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr>
+							<th>Name</th>
+							<th>Description</th>
+							<th>Status</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, row := range rows {
+							<tr>
+								<td class="mono">{ row.Name }</td>
+								<td>{ row.Description }</td>
+								<td>
+									if row.Enabled {
+										<span class="badge">enabled</span>
+									} else {
+										<span class="badge muted-badge">disabled</span>
+									}
+								</td>
+								<td>
+									<form method="post" action={ "/skills/" + row.Name + "/toggle" }>
+										<input type="hidden" name="csrf" value={ csrf }/>
+										<button class="secondary small" type="submit">Toggle</button>
+									</form>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	}
+}
+
+templ servicesPage(services []serviceRow, servers []serverOption, csrf, errMsg string) {
+	@layout("Katya – Services") {
+		<h1>Services</h1>
+		if errMsg != "" {
+			<p class="error">{ errMsg }</p>
+		}
+		if len(services) == 0 {
+			<p class="empty">No services configured.</p>
+		} else {
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr>
+							<th>Server</th>
+							<th>Unit</th>
+							<th>Monitored</th>
+							<th>Auto-approve</th>
+							<th>Attempts</th>
+							<th>Cooldown</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, sv := range services {
+							<tr>
+								<td>{ sv.ServerName }</td>
+								<td class="mono">{ sv.Unit }</td>
+								<td>
+									if sv.Monitored {
+										<span class="badge">yes</span>
+									} else {
+										<span class="badge muted-badge">no</span>
+									}
+								</td>
+								<td>{ sv.AutoApprove }</td>
+								<td>{ formatInt(int64(sv.MaxAttempts)) }</td>
+								<td>{ formatInt(int64(sv.CooldownSec)) }s</td>
+								<td class="actions">
+									<form method="post" action={ "/services/" + formatInt(sv.ID) + "/toggle" }>
+										<input type="hidden" name="csrf" value={ csrf }/>
+										<button class="secondary small" type="submit">Toggle</button>
+									</form>
+									<form method="post" action={ "/services/" + formatInt(sv.ID) + "/delete" }>
+										<input type="hidden" name="csrf" value={ csrf }/>
+										<button class="danger small" type="submit">Delete</button>
+									</form>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		<section class="card">
+			<div class="card-head">
+				<h2>Add service</h2>
+			</div>
+			if len(servers) == 0 {
+				<p class="muted">Add a server first.</p>
+			} else {
+				<form method="post" action="/services">
+					<input type="hidden" name="csrf" value={ csrf }/>
+					<label>Server
+						<select name="server_id">
+							for _, srv := range servers {
+								<option value={ formatInt(srv.ID) }>{ srv.Name }</option>
+							}
+						</select>
+					</label>
+					<label>Unit
+						<input name="unit" placeholder="nginx.service" required="required"/>
+					</label>
+					<button type="submit">Add service</button>
+				</form>
+			}
+		</section>
+	}
+}
+
+templ serversPage(servers []serverRow, identities []identityOption, csrf string) {
+	@layout("Katya – Servers") {
+		<div class="page-head">
+			<h1>Servers</h1>
+			<a href="/servers/new">Add server</a>
+		</div>
+		if len(servers) == 0 {
+			<p class="empty">No servers yet.</p>
+		} else {
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr>
+							<th>Name</th>
+							<th>Host</th>
+							<th>User</th>
+							<th>Auth</th>
+							<th>Access</th>
+							<th>Node</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, srv := range servers {
+							<tr>
+								<td>{ srv.Name }</td>
+								<td class="mono">{ srv.Host }:{ srv.Port }</td>
+								<td class="mono">{ srv.User }</td>
+								<td>{ srv.AuthMethod }</td>
+								<td>{ srv.AccessMode }</td>
+								<td>
+									{ srv.NodeStatus }
+									if srv.NodeFP != "" {
+										<div class="mono muted">{ srv.NodeShort() }</div>
+									}
+								</td>
+								<td class="actions">
+									if srv.NodeFP != "" {
+										<form method="post" action={ "/servers/" + formatInt(srv.ID) + "/node" }>
+											<input type="hidden" name="csrf" value={ csrf }/>
+											<input type="hidden" name="identity_id" value="0"/>
+											<button class="secondary small" type="submit">Unlink</button>
+										</form>
+									} else if len(identities) > 0 {
+										<form method="post" action={ "/servers/" + formatInt(srv.ID) + "/node" }>
+											<input type="hidden" name="csrf" value={ csrf }/>
+											<select name="identity_id">
+												for _, identity := range identities {
+													<option value={ formatInt(identity.ID) }>{ identity.Short() }</option>
+												}
+											</select>
+											<button class="secondary small" type="submit">Link</button>
+										</form>
+									}
+									<form method="post" action={ "/servers/" + formatInt(srv.ID) + "/delete" }>
+										<input type="hidden" name="csrf" value={ csrf }/>
+										<button class="danger small" type="submit">Delete</button>
+									</form>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	}
+}
+
+templ serverFormPage(f serverForm, csrf, errMsg string) {
+	@layout("Katya – Add server") {
+		<h1>Add server</h1>
+		if errMsg != "" {
+			<p class="error">{ errMsg }</p>
+		}
+		<form method="post" action="/servers">
+			<input type="hidden" name="csrf" value={ csrf }/>
+			<label>Name
+				<input name="name" value={ f.Name } required="required"/>
+			</label>
+			<label>Host
+				<input name="host" value={ f.Host } placeholder="server-b.example.invalid" required="required"/>
+			</label>
+			<label>SSH port
+				<input name="port" value={ f.Port } inputmode="numeric"/>
+			</label>
+			<label>SSH user
+				<input name="ssh_user" value={ f.User } required="required"/>
+			</label>
+			<label>Authentication
+				<select name="auth_method">
+					<option value="key" selected?={ f.AuthMethod == "key" }>SSH key</option>
+					<option value="password" selected?={ f.AuthMethod == "password" }>Password</option>
+				</select>
+			</label>
+			<label>Credential (private key or password)
+				<textarea name="credential" rows="6" required="required"></textarea>
+			</label>
+			<label>Sudo mode
+				<select name="sudo_mode">
+					<option value="dedicated" selected?={ f.SudoMode == "dedicated" }>Dedicated katya user</option>
+					<option value="root" selected?={ f.SudoMode == "root" }>Root</option>
+					<option value="sudo_password" selected?={ f.SudoMode == "sudo_password" }>Existing user + sudo password</option>
+				</select>
+			</label>
+			<label>Access mode
+				<select name="access_mode">
+					<option value="full" selected?={ f.AccessMode == "full" }>Full (node + SSH)</option>
+					<option value="ssh_only" selected?={ f.AccessMode == "ssh_only" }>SSH only</option>
+					<option value="node_only" selected?={ f.AccessMode == "node_only" }>Node only</option>
+				</select>
+			</label>
+			<label>Host key fingerprint
+				<input name="host_key_fp" value={ f.HostKey } placeholder="SHA256:..." required="required"/>
+			</label>
+			<button type="submit">Save server</button>
+		</form>
+	}
+}
+
+templ incidentsPage(incidents []incidentRow, csrf string) {
+	@layout("Katya – Incidents") {
+		<h1>Incidents</h1>
+		if len(incidents) == 0 {
+			<p class="empty">No incidents.</p>
+		} else {
+			<div class="table-wrap">
+				<table>
+					<thead>
+						<tr>
+							<th>Incident</th>
+							<th>Server</th>
+							<th>Unit</th>
+							<th>Severity</th>
+							<th>State</th>
+							<th>First seen</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, inc := range incidents {
+							<tr>
+								<td class="mono">{ inc.ID }</td>
+								<td>{ inc.Server }</td>
+								<td class="mono">{ inc.Unit }</td>
+								<td><span class="badge">{ inc.Severity }</span></td>
+								<td>{ inc.State }</td>
+								<td class="muted">{ formatUnix(inc.FirstSeen) }</td>
+								<td>
+									<form method="post" action={ "/incidents/" + inc.ID + "/investigate" }>
+										<input type="hidden" name="csrf" value={ csrf }/>
+										<button class="small" type="submit">Investigate</button>
+									</form>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+	}
+}
+
+templ plansTable(plans []planRow) {
+	if len(plans) == 0 {
+		<p class="empty">No pending plans.</p>
+	} else {
+		<div class="table-wrap">
+			<table>
+				<thead>
+					<tr>
+						<th>Plan</th>
+						<th>Incident</th>
+						<th>Hash</th>
+						<th>Expires</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, p := range plans {
+						<tr>
+							<td><a href={ "/plans/" + p.ID }>{ p.ID }</a></td>
+							<td class="mono">{ p.IncidentID }</td>
+							<td><code>{ p.Hash8() }</code></td>
+							<td class="muted">{ formatUnix(p.ExpiresAt) }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+templ plansPage(plans []planRow) {
+	@layout("Katya – Plans") {
+		<div data-live-topic="plans" hidden></div>
+		<h1>Pending plans</h1>
+		<div id="plan-list" hx-get="/fragments/plans" hx-trigger="every 10s" hx-swap="innerHTML">
+			@plansTable(plans)
+		</div>
+	}
+}
+
+templ planPage(p planDetail) {
+	@layout("Katya – Plan " + p.Hash8()) {
+		<section class="card">
+			<div class="card-head">
+				<h1>Plan <code>{ p.Hash8() }</code></h1>
+				<span class="badge">{ p.Status }</span>
+			</div>
+			<p class="muted">Incident { p.IncidentID } · expires { p.Expires }</p>
+			if p.Notice != "" {
+				<p class="badge">{ p.Notice }</p>
+			}
+			if p.Err != "" {
+				<p class="error">{ p.Err }</p>
+			}
+		</section>
+		<pre class="plan-body">{ p.Body }</pre>
+		<pre id="terminal" class="terminal" data-live-topic={ "plan:" + p.ID } data-live-append></pre>
+		if p.CanDecide || p.CanExecute {
+			<div class="actions">
+				if p.CanDecide {
+					<form method="post" action={ "/plans/" + p.ID + "/approve" }>
+						<input type="hidden" name="csrf" value={ p.CSRF }/>
+						<input name="note" placeholder="Note (optional)"/>
+						<button type="submit">Approve</button>
+					</form>
+					<form method="post" action={ "/plans/" + p.ID + "/reject" }>
+						<input type="hidden" name="csrf" value={ p.CSRF }/>
+						<button class="danger" type="submit">Reject</button>
+					</form>
+				}
+				if p.CanExecute {
+					<form method="post" action={ "/plans/" + p.ID + "/execute" }>
+						<input type="hidden" name="csrf" value={ p.CSRF }/>
+						if p.HasT2 {
+							<p class="error">This plan contains T2 steps and needs an extra confirmation.</p>
+							if p.RequireTOTP {
+								<label>Authenticator code
+									<input name="code" inputmode="numeric" autocomplete="one-time-code" required="required"/>
+								</label>
+							} else {
+								<label class="checkbox">
+									<input type="checkbox" name="confirm_t2" value="yes" required="required"/>
+									I approve the T2 steps
+								</label>
+							}
+						}
+						<button class="secondary" type="submit">Execute approved plan</button>
+					</form>
+				}
+			</div>
+		}
+	}
+}
+
+templ executionResultPage(planID, state, reason string) {
+	@layout("Katya – Execution result") {
+		<section class="card">
+			<div class="card-head">
+				<h1>Execution result</h1>
+				<span class="badge">{ state }</span>
+			</div>
+			<p class="muted">Plan <code>{ planID }</code></p>
+			if reason != "" {
+				<p>{ reason }</p>
+			}
+			<p><a href={ "/plans/" + planID }>Back to plan</a></p>
+		</section>
+	}
+}
+
+templ settingsPage(v settingsView, csrf, errMsg string) {
+	@layout("Katya – Settings") {
+		<h1>Settings</h1>
+		if errMsg != "" {
+			<p class="error">{ errMsg }</p>
+		}
+		<section class="card">
+			<div class="card-head">
+				<h2>LLM and Telegram</h2>
+			</div>
+			<p class="muted">Secrets are encrypted in the vault. Leave a secret field empty to keep its current value.</p>
+			<form method="post" action="/settings">
+				<input type="hidden" name="csrf" value={ csrf }/>
+				<label>LLM base URL
+					<input name="llm_base_url" value={ v.LLMBaseURL } placeholder="https://api.example.com/v1"/>
+				</label>
+				<label>LLM model
+					<input name="llm_model" value={ v.LLMModel }/>
+				</label>
+				<label>LLM API key
+					<input type="password" name="llm_api_key" placeholder={ v.APIKeyHint } autocomplete="off"/>
+				</label>
+				<label>Telegram bot token
+					<input type="password" name="telegram_token" placeholder={ v.TelegramHint } autocomplete="off"/>
+				</label>
+				<label>Telegram chat ID
+					<input name="telegram_chat_id" value={ v.TelegramChatID } inputmode="numeric"/>
+				</label>
+				<label class="checkbox">
+					<input type="checkbox" name="two_person" value="yes" checked?={ v.TwoPerson }/>
+					Require two admins to approve T2 plans
+				</label>
+				<button type="submit">Save settings</button>
+			</form>
+		</section>
+	}
+}
+
+templ totpSetupPage(secretB32, uri, errMsg, csrf string) {
+	@layout("Katya – TOTP setup") {
+		<section class="card">
+			<div class="card-head">
+				<h1>Two-factor authentication</h1>
+			</div>
+			if errMsg != "" {
+				<p class="error">{ errMsg }</p>
+			}
+			if uri != "" {
+				<p>Add this account to your authenticator app (SHA256, 6 digits, 30 s):</p>
+				<p>Secret: <code id="totp-secret">{ secretB32 }</code></p>
+				<p class="muted"><code>{ uri }</code></p>
+				<form method="post" action="/totp/setup">
+					<input type="hidden" name="csrf" value={ csrf }/>
+					<label>Code
+						<input name="code" inputmode="numeric" autocomplete="one-time-code" required="required"/>
+					</label>
+					<button type="submit">Enable TOTP</button>
+				</form>
+			}
+		</section>
+	}
+}
