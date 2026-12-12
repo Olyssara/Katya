@@ -260,6 +260,13 @@ func ExecutePlan(ctx context.Context, deps ExecuteDeps, planID string) (executor
 	); err != nil {
 		return result, fmt.Errorf("controller: record execution: %w", err)
 	}
+	// The plan is terminal once it has run: it must not be executable again.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE plans SET status = ? WHERE id = ? AND status = 'approved'`,
+		string(result.State), planID,
+	); err != nil {
+		return result, fmt.Errorf("controller: update plan status: %w", err)
+	}
 	if _, err := store.AppendAudit(ctx, tx, store.AuditEntry{
 		TS: now().Unix(), Actor: "controller", Action: "plan.execute", Target: planID,
 		Detail: fmt.Sprintf(`{"execution":%q,"state":%q}`, execID, result.State),

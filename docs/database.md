@@ -119,7 +119,8 @@ CREATE TABLE plans (
   body_json TEXT NOT NULL,               -- canonical JSON
   hash TEXT NOT NULL,                    -- sha3-256
   signature BLOB NOT NULL,               -- composite
-  status TEXT NOT NULL,                  -- pending | approved | rejected | expired | superseded
+  status TEXT NOT NULL,                  -- pending | approved | rejected | expired | superseded |
+                                         -- done | rolled_back | halted | failed (terminal after a run)
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );

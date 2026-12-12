@@ -147,6 +147,17 @@ func TestExecutePlanSuccess(t *testing.T) {
 	if state != "done" {
 		t.Fatalf("recorded state = %q", state)
 	}
+
+	var planStatus string
+	if err := deps.DB.QueryRow(`SELECT status FROM plans WHERE id = ?`, planID).Scan(&planStatus); err != nil {
+		t.Fatal(err)
+	}
+	if planStatus != "done" {
+		t.Fatalf("plan status = %q after execution, want done", planStatus)
+	}
+	if _, err := ExecutePlan(context.Background(), deps, planID); err == nil {
+		t.Fatal("an executed plan must not run again")
+	}
 }
 
 func TestExecutePlanRollsBackOnVerifyFailure(t *testing.T) {
@@ -165,6 +176,13 @@ func TestExecutePlanRollsBackOnVerifyFailure(t *testing.T) {
 	last := calls[len(calls)-1]
 	if last.Tool != "write_file_with_backup" || string(last.Content) != "old config" {
 		t.Fatalf("rollback did not restore the backup: %+v", last)
+	}
+	var planStatus string
+	if err := deps.DB.QueryRow(`SELECT status FROM plans WHERE id = ?`, planID).Scan(&planStatus); err != nil {
+		t.Fatal(err)
+	}
+	if planStatus != "rolled_back" {
+		t.Fatalf("plan status = %q, want rolled_back", planStatus)
 	}
 }
 
@@ -188,6 +206,10 @@ func TestExecutePlanCircuitBreaker(t *testing.T) {
 		t.Fatal("nothing may run while the breaker is open")
 	}
 	deps.Breaker.Reset("nginx.service")
+	// A terminal plan needs a fresh approval before it can run again.
+	if _, err := deps.DB.Exec(`UPDATE plans SET status = 'approved' WHERE id = ?`, planID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ExecutePlan(context.Background(), deps, planID); err != nil {
 		t.Fatalf("after reset: %v", err)
 	}
@@ -251,6 +273,10 @@ func TestExecutePlanT2NeedsStepApproval(t *testing.T) {
 	}
 
 	deps.StepApprovals = map[int]bool{1: true}
+	// Halted is terminal; the plan must be re-approved for a second attempt.
+	if _, err := deps.DB.Exec(`UPDATE plans SET status = 'approved' WHERE id = ?`, planID); err != nil {
+		t.Fatal(err)
+	}
 	result, err = ExecutePlan(context.Background(), deps, planID)
 	if err != nil {
 		t.Fatalf("execute with approval: %v", err)
