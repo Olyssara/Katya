@@ -6,6 +6,8 @@ Package: `internal/agent`, `internal/llm`, `internal/tools`, `internal/skills`, 
 
 OpenAI-compatible Chat Completions with tool calling. Config: `base_url`, `api_key` (vault), `model`, optional `max_tokens`, `temperature`, headers. Supports streaming. Works with hosted providers and local servers (Ollama, vLLM, llama.cpp server). Timeouts, retries with backoff, and a token/cost budget per incident.
 
+Fallback providers are an ordered list (`llm.fallbacks`, encrypted JSON of `{name, base_url, model, api_key}`). Every call tries the primary first, then each fallback in order, and remembers the last provider that worked so a failing primary does not slow every incident. A provider error is only reported when every provider fails. Keys are per provider: the primary key is never sent to a fallback endpoint.
+
 ## 2. Modes
 
 | Mode | Tools | Output | Ends when |
@@ -47,6 +49,7 @@ Refusals are returned to the model as tool results so it can adapt, and are audi
 | `ssh_exec` | per rule | argv matched to policy rules; default deny |
 | `ask_admin` | n/a | asks a question via Telegram (pauses incident) |
 | `submit_plan` | n/a | structured plan (validated by planner) |
+| `no_action_needed` | n/a | conclude the unit is healthy; ends the investigation without a plan |
 | `request_replan` | n/a | halt build mode when a new step is needed; requires a new plan and approval |
 | `report` | n/a | final report |
 

@@ -45,7 +45,8 @@ func newTestServer(t *testing.T, opts ...Option) (*httptest.Server, *http.Client
 		t.Fatal(err)
 	}
 	client := &http.Client{
-		Jar: jar,
+		Jar:     jar,
+		Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -677,6 +678,19 @@ func TestIncidentInvestigateRoute(t *testing.T) {
 	}
 	if len(inv.calls) != 1 || inv.calls[0] != incidentID {
 		t.Fatalf("investigator calls = %v", inv.calls)
+	}
+}
+
+func TestIncidentInvestigateNoAction(t *testing.T) {
+	inv := &fakeInvestigator{}
+	srv, client, db := newTestServer(t, WithInvestigator(inv))
+	loginAsAdmin(t, srv, client)
+	incidentID, _ := seedIncident(t, db)
+	csrf := sessionCSRF(t, srv, client)
+	resp := post(t, client, srv.URL+"/incidents/"+incidentID+"/investigate", url.Values{"csrf": {csrf}})
+	_ = body(t, resp)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/incidents" {
+		t.Fatalf("no-action investigate = %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 

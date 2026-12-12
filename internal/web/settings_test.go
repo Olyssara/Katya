@@ -118,6 +118,50 @@ func TestSettingsSaveAndDisplay(t *testing.T) {
 	}
 }
 
+func TestSettingsFallbackProviders(t *testing.T) {
+	mk := testMasterKey(t)
+	srv, client, db := newTestServer(t, WithMasterKey(mk))
+	loginAsAdmin(t, srv, client)
+	csrf := sessionCSRF(t, srv, client)
+
+	// The write transaction must not read from the pool: one connection only.
+	for _, model := range []string{"model-a", "model-b"} {
+		resp := post(t, client, srv.URL+"/settings/provider", url.Values{
+			"csrf": {csrf}, "name": {"backup"}, "base_url": {"http://llm.example.invalid/v1"},
+			"model": {model}, "api_key": {"sk-fallback-secret"},
+		})
+		_ = body(t, resp)
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("add %s = %d, want 303", model, resp.StatusCode)
+		}
+	}
+	if got, ok := storedSetting(t, db, mk, LLMFallbacksKey); !ok || !strings.Contains(got, "model-b") {
+		t.Fatalf("fallbacks = %q (ok=%v)", got, ok)
+	}
+
+	page := body(t, get(t, client, srv.URL+"/settings"))
+	if !strings.Contains(page, "model-a") || !strings.Contains(page, "model-b") || !strings.Contains(page, "[configured]") {
+		t.Fatalf("fallback list missing from settings page: %q", page)
+	}
+	if strings.Contains(page, "sk-fallback-secret") {
+		t.Fatal("a fallback API key was rendered back to the browser")
+	}
+
+	resp := post(t, client, srv.URL+"/settings/provider/0/delete", url.Values{"csrf": {csrf}})
+	_ = body(t, resp)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("delete = %d, want 303", resp.StatusCode)
+	}
+	if got, _ := storedSetting(t, db, mk, LLMFallbacksKey); strings.Contains(got, "model-a") || !strings.Contains(got, "model-b") {
+		t.Fatalf("after delete fallbacks = %q", got)
+	}
+	resp = post(t, client, srv.URL+"/settings/provider/5/delete", url.Values{"csrf": {csrf}})
+	_ = body(t, resp)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("delete out of range = %d, want 404", resp.StatusCode)
+	}
+}
+
 func TestSettingsRejections(t *testing.T) {
 	mk := testMasterKey(t)
 	srv, client, db := newTestServer(t, WithMasterKey(mk))

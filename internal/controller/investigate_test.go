@@ -183,8 +183,11 @@ func setupInvestigation(t *testing.T, responses []llm.Response) *investigationFi
 			fixture.gotCred = append([]byte(nil), cred...)
 			return runner, nopCloser{}, nil
 		},
-		Chat: func(baseURL, model, apiKey string) llm.Client {
-			fixture.gotLLM = []string{baseURL, model, apiKey}
+		Chat: func(providers []llm.Provider) llm.Client {
+			if len(providers) > 0 {
+				first := providers[0]
+				fixture.gotLLM = []string{first.BaseURL, first.Model, first.APIKey}
+			}
 			return fakeChat
 		},
 		Now: func() time.Time { return now },
@@ -213,13 +216,16 @@ func planToolCall(t *testing.T, plan planner.Plan) llm.ToolCall {
 }
 
 func TestDefaultFactories(t *testing.T) {
-	chat := defaultChatFactory("http://llm.example.invalid/v1", "model-x", "key-y")
-	httpChat, ok := chat.(*llm.HTTPClient)
+	chat := defaultChatFactory([]llm.Provider{
+		{Name: "primary", BaseURL: "http://llm.example.invalid/v1", Model: "model-x", APIKey: "key-y"},
+		{Name: "backup", BaseURL: "http://llm2.example.invalid/v1", Model: "model-z"},
+	})
+	multi, ok := chat.(*llm.MultiClient)
 	if !ok {
-		t.Fatalf("chat = %T, want *llm.HTTPClient", chat)
+		t.Fatalf("chat = %T, want *llm.MultiClient", chat)
 	}
-	if httpChat.BaseURL != "http://llm.example.invalid/v1" || httpChat.Model != "model-x" || httpChat.APIKey != "key-y" {
-		t.Fatalf("chat client = %+v", httpChat)
+	if multi.Len() != 2 {
+		t.Fatalf("providers = %d, want 2", multi.Len())
 	}
 
 	if _, _, err := defaultSSHFactory(context.Background(),
@@ -302,6 +308,35 @@ func TestInvestigateStoresSignedPlan(t *testing.T) {
 	}
 	if err := planner.VerifySignature(fixture.identity.Public(), []byte(body), sig); err != nil {
 		t.Fatalf("stored plan signature does not verify: %v", err)
+	}
+}
+
+func TestInvestigateNoActionNeeded(t *testing.T) {
+	fixture := setupInvestigation(t, []llm.Response{
+		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{ID: "c1", Type: "function",
+				Function: llm.FunctionCall{Name: "no_action_needed", Arguments: `{"summary":"unit is active, no change needed"}`}},
+		}}},
+	})
+	notifier := &fakeNotifier{}
+	fixture.deps.Notify = notifier
+
+	planID, err := Investigate(context.Background(), fixture.deps, fixture.incidentID)
+	if err != nil {
+		t.Fatalf("investigate: %v", err)
+	}
+	if planID != "" {
+		t.Fatalf("plan id = %q, want none", planID)
+	}
+	if len(notifier.calls) != 0 {
+		t.Fatalf("notifier calls = %v, want none", notifier.calls)
+	}
+	var count int
+	if err := fixture.deps.DB.QueryRow(`SELECT COUNT(*) FROM plans`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("stored %d plans for a no-action investigation", count)
 	}
 }
 

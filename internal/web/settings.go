@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -12,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/ClayzaAubert/Katya/internal/approvals"
+	"github.com/ClayzaAubert/Katya/internal/llm"
 	"github.com/ClayzaAubert/Katya/internal/secrets"
 )
 
@@ -21,6 +24,9 @@ const (
 	LLMModelKey      = "llm.model"
 	LLMAPIKeyKey     = "llm.api_key"
 	TelegramTokenKey = "telegram.token"
+	// LLMFallbacksKey holds a JSON array of additional llm.Provider entries,
+	// tried after the primary LLM settings.
+	LLMFallbacksKey = "llm.fallbacks"
 )
 
 var telegramTokenRE = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
@@ -32,11 +38,41 @@ type settingsView struct {
 	TelegramHint   string
 	TelegramChatID string
 	TwoPerson      bool
+	Fallbacks      []llm.Provider
 }
 
-func (s *Server) readSetting(ctx context.Context, key string) (string, bool, error) {
+// queryExecer is satisfied by *sql.DB and *sql.Tx.
+type queryExecer interface {
+	execer
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// loadFallbacks reads the fallback provider list. It must be given the same
+// handle the caller writes with: the pool has a single connection, so reading
+// from s.db while a transaction is open would block until the transaction ends.
+func (s *Server) loadFallbacks(ctx context.Context, q queryExecer) ([]llm.Provider, error) {
+	raw, ok, err := s.readSetting(ctx, q, LLMFallbacksKey)
+	if err != nil || !ok {
+		return nil, err
+	}
+	var providers []llm.Provider
+	if err := json.Unmarshal([]byte(raw), &providers); err != nil {
+		return nil, fmt.Errorf("settings: decode fallbacks: %w", err)
+	}
+	return providers, nil
+}
+
+func (s *Server) saveFallbacks(ctx context.Context, q execer, providers []llm.Provider) error {
+	raw, err := json.Marshal(providers)
+	if err != nil {
+		return fmt.Errorf("settings: encode fallbacks: %w", err)
+	}
+	return s.writeSetting(ctx, q, LLMFallbacksKey, string(raw))
+}
+
+func (s *Server) readSetting(ctx context.Context, q queryExecer, key string) (string, bool, error) {
 	var blob []byte
-	err := s.db.QueryRowContext(ctx, `SELECT value_enc FROM settings WHERE key = ?`, key).Scan(&blob)
+	err := q.QueryRowContext(ctx, `SELECT value_enc FROM settings WHERE key = ?`, key).Scan(&blob)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -48,6 +84,99 @@ func (s *Server) readSetting(ctx context.Context, key string) (string, bool, err
 		return "", false, err
 	}
 	return string(pt), true, nil
+}
+
+// handleAddProvider appends a fallback provider.
+func (s *Server) handleAddProvider(w http.ResponseWriter, r *http.Request, sess *session) {
+	if !sameOrigin(r) || subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(sess.CSRF)) != 1 {
+		http.Error(w, "invalid request", http.StatusForbidden)
+		return
+	}
+	if len(s.mk) == 0 {
+		http.Error(w, "vault key is not available", http.StatusServiceUnavailable)
+		return
+	}
+	baseURL := strings.TrimSpace(r.FormValue("base_url"))
+	model := strings.TrimSpace(r.FormValue("model"))
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		http.Error(w, "base URL must be an absolute http(s) URL", http.StatusBadRequest)
+		return
+	}
+	if model == "" {
+		http.Error(w, "model is required", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	providers, err := s.loadFallbacks(ctx, tx)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	providers = append(providers, llm.Provider{
+		Name:    strings.TrimSpace(r.FormValue("name")),
+		BaseURL: baseURL,
+		Model:   model,
+		APIKey:  r.FormValue("api_key"),
+	})
+	if err := s.saveFallbacks(ctx, tx, providers); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
+// handleDeleteProvider removes a fallback provider by index.
+func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request, sess *session) {
+	if !sameOrigin(r) || subtle.ConstantTimeCompare([]byte(r.FormValue("csrf")), []byte(sess.CSRF)) != 1 {
+		http.Error(w, "invalid request", http.StatusForbidden)
+		return
+	}
+	if len(s.mk) == 0 {
+		http.Error(w, "vault key is not available", http.StatusServiceUnavailable)
+		return
+	}
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	providers, err := s.loadFallbacks(ctx, tx)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	if index < 0 || index >= len(providers) {
+		http.NotFound(w, r)
+		return
+	}
+	providers = append(providers[:index], providers[index+1:]...)
+	if err := s.saveFallbacks(ctx, tx, providers); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
 // execer is satisfied by *sql.DB and *sql.Tx.
@@ -70,20 +199,20 @@ func (s *Server) writeSetting(ctx context.Context, q execer, key, value string) 
 func (s *Server) loadSettingsView(ctx context.Context, sess *session) (settingsView, error) {
 	var view settingsView
 	var err error
-	if view.LLMBaseURL, _, err = s.readSetting(ctx, LLMBaseURLKey); err != nil {
+	if view.LLMBaseURL, _, err = s.readSetting(ctx, s.db, LLMBaseURLKey); err != nil {
 		return view, err
 	}
-	if view.LLMModel, _, err = s.readSetting(ctx, LLMModelKey); err != nil {
+	if view.LLMModel, _, err = s.readSetting(ctx, s.db, LLMModelKey); err != nil {
 		return view, err
 	}
 	view.APIKeyHint = "not configured"
-	if _, ok, err := s.readSetting(ctx, LLMAPIKeyKey); err != nil {
+	if _, ok, err := s.readSetting(ctx, s.db, LLMAPIKeyKey); err != nil {
 		return view, err
 	} else if ok {
 		view.APIKeyHint = "[configured]"
 	}
 	view.TelegramHint = "not configured"
-	if _, ok, err := s.readSetting(ctx, TelegramTokenKey); err != nil {
+	if _, ok, err := s.readSetting(ctx, s.db, TelegramTokenKey); err != nil {
 		return view, err
 	} else if ok {
 		view.TelegramHint = "[configured]"
@@ -96,10 +225,13 @@ func (s *Server) loadSettingsView(ctx context.Context, sess *session) (settingsV
 	if chatID.Valid {
 		view.TelegramChatID = strconv.FormatInt(chatID.Int64, 10)
 	}
-	if value, ok, err := s.readSetting(ctx, approvals.TwoPersonSetting); err != nil {
+	if value, ok, err := s.readSetting(ctx, s.db, approvals.TwoPersonSetting); err != nil {
 		return view, err
 	} else if ok {
 		view.TwoPerson = value == "true"
+	}
+	if view.Fallbacks, err = s.loadFallbacks(ctx, s.db); err != nil {
+		return view, err
 	}
 	return view, nil
 }

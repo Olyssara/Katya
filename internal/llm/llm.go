@@ -189,8 +189,10 @@ func (c *HTTPClient) doOnce(client *http.Client, httpReq *http.Request, maxRespo
 			fmt.Errorf("llm: provider returned HTTP %d: %s", resp.StatusCode, providerDetail(data))
 	}
 
+	// Some providers append a streaming trailer ("data: [DONE]") even to a
+	// plain JSON reply, so decode the first JSON value and ignore the rest.
 	var wire wireResponse
-	if err := json.Unmarshal(data, &wire); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(data)).Decode(&wire); err != nil {
 		return Response{}, false, fmt.Errorf("llm: decode response: %w", err)
 	}
 	if len(wire.Choices) == 0 {

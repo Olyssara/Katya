@@ -51,7 +51,7 @@ func TestDefinitionsAreSortedAndControl(t *testing.T) {
 			t.Fatalf("definitions not sorted: %q before %q", defs[i-1].Name, d.Name)
 		}
 	}
-	for _, name := range []string{"ask_admin", "submit_plan", "report"} {
+	for _, name := range []string{"ask_admin", "submit_plan", "no_action_needed", "report"} {
 		if !control[name] {
 			t.Fatalf("%s must be a control tool", name)
 		}
@@ -134,7 +134,7 @@ func TestCallRejectsBadInput(t *testing.T) {
 
 func TestControlToolsNeverExecute(t *testing.T) {
 	r, exec := newRegistry(t)
-	for _, name := range []string{"ask_admin", "submit_plan", "report"} {
+	for _, name := range []string{"ask_admin", "submit_plan", "no_action_needed", "report"} {
 		res, err := r.Call(context.Background(), name, json.RawMessage(`{"text":"hi"}`), investigateCtx())
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

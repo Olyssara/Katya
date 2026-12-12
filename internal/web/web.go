@@ -130,6 +130,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /login/totp", s.handleTOTPChallengePost)
 	mux.HandleFunc("GET /settings", s.requireAdmin(s.handleSettingsGet))
 	mux.HandleFunc("POST /settings", s.requireAdmin(s.handleSettingsPost))
+	mux.HandleFunc("POST /settings/provider", s.requireAdmin(s.handleAddProvider))
+	mux.HandleFunc("POST /settings/provider/{index}/delete", s.requireAdmin(s.handleDeleteProvider))
 	mux.HandleFunc("GET /totp/setup", s.requireSession(s.handleTOTPSetupGet))
 	mux.HandleFunc("POST /totp/setup", s.requireSession(s.handleTOTPSetupPost))
 	mux.HandleFunc("GET /mcp", s.requireSession(s.handleMCP))

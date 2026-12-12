@@ -69,6 +69,12 @@ func (s *Server) handleInvestigate(w http.ResponseWriter, r *http.Request, sess 
 		http.Error(w, "Investigation failed. Check the controller log for details.", http.StatusInternalServerError)
 		return
 	}
+	if planID == "" {
+		slog.Info("investigation found no action needed", "incident", incidentID)
+		s.hub.Publish("plans", "no action needed for incident "+incidentID)
+		http.Redirect(w, r, "/incidents", http.StatusSeeOther)
+		return
+	}
 	s.hub.Publish("plans", "plan created: "+planID)
 	http.Redirect(w, r, "/plans/"+planID, http.StatusSeeOther)
 }

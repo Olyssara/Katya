@@ -1,6 +1,6 @@
 // Package agent is the LLM loop: it sends messages and tool definitions to the
 // model, routes requested tool calls through the policy-gated registry, and
-// stops on a plan, a question, a report or the step budget.
+// stops on a plan, a question, a no-action conclusion, a report or the step budget.
 // See docs/agent.md §2-§3.
 package agent
 
@@ -29,11 +29,13 @@ type Config struct {
 	SystemPrompt  string
 }
 
-// Result is the loop outcome. Exactly one of Final, Plan or Question is set.
+// Result is the loop outcome. Exactly one of Final, Plan, Question is set;
+// NoAction marks an explicit "nothing to change" conclusion.
 type Result struct {
 	Final    string
 	Plan     json.RawMessage
 	Question string
+	NoAction bool
 	Steps    int
 	Messages []llm.Message
 }
@@ -102,6 +104,13 @@ func Run(ctx context.Context, cfg Config, userMessage string) (Result, error) {
 					}
 					_ = json.Unmarshal([]byte(payload), &rep)
 					result.Final = rep.Summary
+				case "no_action_needed":
+					var na struct {
+						Summary string `json:"summary"`
+					}
+					_ = json.Unmarshal([]byte(payload), &na)
+					result.Final = na.Summary
+					result.NoAction = true
 				}
 				if done {
 					return result, nil
@@ -132,7 +141,7 @@ func dispatch(ctx context.Context, cfg Config, call llm.ToolCall) (payload strin
 			raw = "{}"
 		}
 		switch call.Function.Name {
-		case "submit_plan", "ask_admin", "report":
+		case "submit_plan", "ask_admin", "no_action_needed", "report":
 			return raw, true, true, nil
 		}
 		return raw, true, false, nil

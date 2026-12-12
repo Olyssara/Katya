@@ -106,6 +106,8 @@ func TestRunStopsOnControlTools(t *testing.T) {
 			func(r Result) bool { return r.Question == "continue?" }},
 		{"report", toolCall("c3", "report", `{"summary":"fixed"}`),
 			func(r Result) bool { return r.Final == "fixed" }},
+		{"no_action_needed", toolCall("c4", "no_action_needed", `{"summary":"unit is healthy"}`),
+			func(r Result) bool { return r.NoAction && r.Final == "unit is healthy" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

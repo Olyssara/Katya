@@ -1,6 +1,6 @@
 // Package tools is the built-in tool registry. Every executable tool call is
 // converted to a policy.Action and evaluated by internal/policy before it can
-// touch the system. Control tools (ask_admin, submit_plan, report) do not
+// touch the system. Control tools (ask_admin, submit_plan, no_action_needed, report) do not
 // execute anything. See docs/agent.md §4.
 package tools
 
@@ -358,5 +358,6 @@ func (r *Registry) register() {
 		})
 	r.add(Definition{Name: "ask_admin", Description: "ask the admin a question (pauses the incident)", Control: true}, nil)
 	r.add(Definition{Name: "submit_plan", Description: "submit a structured plan for approval", Control: true}, nil)
+	r.add(Definition{Name: "no_action_needed", Description: "conclude that the service is healthy and no change is needed", Control: true}, nil)
 	r.add(Definition{Name: "report", Description: "final report", Control: true}, nil)
 }

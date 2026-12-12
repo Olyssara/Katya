@@ -61,6 +61,24 @@ func TestHTTPClientChat(t *testing.T) {
 	}
 }
 
+func TestHTTPClientIgnoresStreamingTrailer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{\"choices\": [{\"message\": {\"role\": \"assistant\", \"content\": \"ok\"}}]}\n\ndata: [DONE]\n"))
+	}))
+	defer srv.Close()
+
+	client := &HTTPClient{BaseURL: srv.URL + "/v1", Model: "test-model"}
+	resp, err := client.Chat(context.Background(), Request{
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	if resp.Message.Content != "ok" {
+		t.Fatalf("content = %q", resp.Message.Content)
+	}
+}
+
 func TestHTTPClientRetriesTransientErrors(t *testing.T) {
 	var requests int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

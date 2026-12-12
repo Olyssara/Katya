@@ -8,7 +8,7 @@ Migrations live in `migrations/`; `store.Open` applies `*.sql` in filename order
 
 Columns ending `_enc` or tables with `ciphertext` store `Envelope` blobs in the canonical `internal/pqcrypto` wire format `magic | ver(1) | alg(2) | len | body` (for AES-256-GCM, `body = nonce | ct`). AAD = `table|row|alg|ver` per [post-quantum-cryptography.md](post-quantum-cryptography.md#44-data-at-rest-vault). Plaintext secrets never touch the DB.
 
-Per-secret DEK ids used by the current code: `settings:<key>` for `settings.value_enc` (AAD `settings|<key>|0x0101|1`) and `secret:<id>` for `secrets.envelope` (AAD `secrets|<id>|0x0101|1`). LLM settings are stored under `llm.base_url`, `llm.model` and `llm.api_key`.
+Per-secret DEK ids used by the current code: `settings:<key>` for `settings.value_enc` (AAD `settings|<key>|0x0101|1`) and `secret:<id>` for `secrets.envelope` (AAD `secrets|<id>|0x0101|1`). LLM settings are stored under `llm.base_url`, `llm.model` and `llm.api_key`; `llm.fallbacks` holds an encrypted JSON array of additional providers (`name`, `base_url`, `model`, `api_key`) tried in order after the primary.
 
 ## Schema
 

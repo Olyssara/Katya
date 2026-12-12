@@ -646,6 +646,61 @@ templ settingsPage(v settingsView, csrf, errMsg string) {
 				<button type="submit">Save settings</button>
 			</form>
 		</section>
+		<section class="card">
+			<div class="card-head">
+				<h2>Fallback providers</h2>
+			</div>
+			<p class="muted">Tried in order after the primary LLM above. A provider that fails is skipped.</p>
+			if len(v.Fallbacks) == 0 {
+				<p class="empty">No fallback providers.</p>
+			} else {
+				<div class="table-wrap">
+					<table>
+						<thead>
+							<tr>
+								<th>Name</th>
+								<th>Base URL</th>
+								<th>Model</th>
+								<th>Key</th>
+								<th></th>
+							</tr>
+						</thead>
+						<tbody>
+							for i, provider := range v.Fallbacks {
+								<tr>
+									<td>{ provider.Name }</td>
+									<td class="mono">{ provider.BaseURL }</td>
+									<td class="mono">{ provider.Model }</td>
+									<td>{ provider.KeyHint() }</td>
+									<td>
+										<form method="post" action={ "/settings/provider/" + formatInt(int64(i)) + "/delete" }>
+											<input type="hidden" name="csrf" value={ csrf }/>
+											<button class="danger small" type="submit">Delete</button>
+										</form>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			<form method="post" action="/settings/provider">
+				<input type="hidden" name="csrf" value={ csrf }/>
+				<label>Name (optional)
+					<input name="name" placeholder="maikaverse"/>
+				</label>
+				<label>Base URL
+					<input name="base_url" placeholder="https://api.example.com/v1" required="required"/>
+				</label>
+				<label>Model
+					<input name="model" required="required"/>
+				</label>
+				<label>API key
+					<input type="password" name="api_key" autocomplete="off"/>
+				</label>
+				<button type="submit">Add provider</button>
+			</form>
+		</section>
 	}
 }
 
