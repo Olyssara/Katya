@@ -78,6 +78,67 @@ type Plan struct {
 	ExpiresAt       int64    `json:"expires_at"`
 }
 
+// Schema is the JSON Schema for Plan. It is advertised to the model as the
+// submit_plan tool parameters so a provider does not have to guess the shape.
+// Keep it in sync with the structs above; Validate stays the authority.
+const Schema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["timeline", "root_cause", "evidence", "steps", "restart", "risk", "success_criteria", "expires_at"],
+  "properties": {
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first_seen"],
+      "properties": {"first_seen": {"type": "integer", "description": "unix seconds, first occurrence of the incident"}}
+    },
+    "root_cause": {"type": "string"},
+    "evidence": {"type": "array", "items": {"type": "string"}},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["n", "tier", "commands"],
+        "properties": {
+          "n": {"type": "integer"},
+          "tier": {"type": "string", "enum": ["T1", "T2"]},
+          "commands": {"type": "array", "items": {"$ref": "#/$defs/command"}},
+          "verify": {"type": "array", "items": {"$ref": "#/$defs/command"}},
+          "rollback": {"type": "string", "description": "required for every step"}
+        }
+      }
+    },
+    "restart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": {"type": "string", "enum": ["now", "scheduled"]},
+        "at": {"type": "integer", "description": "unix seconds, required for scheduled"}
+      }
+    },
+    "risk": {"type": "string"},
+    "success_criteria": {"type": "array", "items": {"type": "string"}},
+    "expires_at": {"type": "integer", "description": "unix seconds; later than the current time given in the prompt and at most 24 hours ahead"}
+  },
+  "$defs": {
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {"type": "string", "enum": ["ssh_exec", "restart_unit", "reload_unit", "write_file_with_backup"]},
+        "argv": {"type": "array", "items": {"type": "string"}, "description": "for ssh_exec; argv[0] must be an absolute path"},
+        "path": {"type": "string"},
+        "unit": {"type": "string"},
+        "size": {"type": "integer"},
+        "content": {"type": "string", "description": "exact bytes for write_file_with_backup"}
+      }
+    }
+  }
+}`
+
 // PlanActions returns every executable command as a canonical policy action,
 // for policy.Context.PlanActions.
 func (p Plan) PlanActions() []string {

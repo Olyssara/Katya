@@ -197,14 +197,25 @@ func Investigate(ctx context.Context, deps InvestigateDeps, incidentID string) (
 		}
 	}
 	chat := deps.Chat(providers)
-	user := fmt.Sprintf("Incident %s: unit %s on %s:%d is failing. Investigate and submit a plan.",
-		incidentID, unit, server.Host, server.Port)
+	startedAt := now()
+	user := fmt.Sprintf("Incident %s: unit %s on %s:%d is failing. Investigate and submit a plan.\nCurrent time: %s (unix %d).",
+		incidentID, unit, server.Host, server.Port,
+		startedAt.UTC().Format(time.RFC3339), startedAt.Unix())
 	result, err := agent.Run(ctx, agent.Config{
 		Chat:          chat,
 		Tools:         registry,
 		PolicyContext: pctx,
 		MaxSteps:      deps.MaxSteps,
 		SystemPrompt:  investigatePrompt,
+		ValidatePlan: func(raw json.RawMessage) error {
+			plan, err := decodePlan(raw)
+			if err != nil {
+				return err
+			}
+			planCtx := policy.Context{MonitoredUnits: []string{unit}, PlanUnits: plan.PlanUnits(), Now: now()}
+			_, err = planner.Submit(plan, deps.Engine, planCtx, now())
+			return err
+		},
 	}, user)
 	if err != nil {
 		return "", fmt.Errorf("controller: investigation: %w", err)
@@ -216,10 +227,9 @@ func Investigate(ctx context.Context, deps InvestigateDeps, incidentID string) (
 		return "", fmt.Errorf("controller: agent finished without a plan: %s", result.Final)
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(result.Plan))
-	dec.DisallowUnknownFields()
-	var plan planner.Plan
-	if err := dec.Decode(&plan); err != nil {
+	plan, err := decodePlan(result.Plan)
+	if err != nil {
+		slog.Error("agent submitted an invalid plan", "incident", incidentID, "plan", planDetail(result.Plan))
 		return "", fmt.Errorf("controller: invalid plan from agent: %w", err)
 	}
 	planCtx := policy.Context{MonitoredUnits: []string{unit}, PlanUnits: plan.PlanUnits(), Now: now()}
@@ -356,6 +366,43 @@ func defaultSSHFactory(ctx context.Context, server ServerTarget, credential []by
 		return nil, nil, err
 	}
 	return client, client, nil
+}
+
+// decodePlan parses the plan the model submitted. A model sometimes wraps it
+// in {"plan": {...}}; that shape is accepted because planner.Submit validates
+// the plan itself either way. Strict decoding still rejects unknown fields.
+// ponytail: only the top-level "plan" wrapper is unwrapped; add more shapes
+// only if a real provider needs them.
+func decodePlan(raw []byte) (planner.Plan, error) {
+	var plan planner.Plan
+	directErr := strictPlanDecode(raw, &plan)
+	if directErr == nil {
+		return plan, nil
+	}
+	var wrapper struct {
+		Plan json.RawMessage `json:"plan"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err != nil || len(wrapper.Plan) == 0 {
+		return plan, directErr
+	}
+	plan = planner.Plan{}
+	return plan, strictPlanDecode(wrapper.Plan, &plan)
+}
+
+func strictPlanDecode(raw []byte, plan *planner.Plan) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(plan)
+}
+
+// planDetail bounds and redacts a rejected plan for the controller log.
+func planDetail(raw []byte) string {
+	const max = 512
+	s := policy.Redact(strings.ToValidUTF8(string(raw), ""))
+	if len(s) > max {
+		s = s[:max] + "...[truncated]"
+	}
+	return s
 }
 
 func storePlan(ctx context.Context, db *sql.DB, incidentID string, sub planner.Submission, sig []byte, expiresAt int64, now func() time.Time) (string, error) {

@@ -226,3 +226,35 @@ func TestSignAndVerifyPlan(t *testing.T) {
 		t.Fatal("tampered plan must not verify")
 	}
 }
+
+func TestSchemaMatchesPlanShape(t *testing.T) {
+	var schema struct {
+		Type       string         `json:"type"`
+		Required   []string       `json:"required"`
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(Schema), &schema); err != nil {
+		t.Fatalf("schema is not valid JSON: %v", err)
+	}
+	if schema.Type != "object" {
+		t.Fatalf("schema type = %q", schema.Type)
+	}
+	// Every required top-level key must exist on Plan, or the model is told to
+	// send a field that the planner rejects.
+	raw, err := json.Marshal(goodPlan(testNow()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range schema.Required {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("schema requires %q but Plan has no such field", key)
+		}
+		if _, ok := schema.Properties[key]; !ok {
+			t.Fatalf("schema requires %q without describing it", key)
+		}
+	}
+}

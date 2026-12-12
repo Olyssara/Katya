@@ -272,3 +272,22 @@ func TestExecutorErrorIsReported(t *testing.T) {
 		t.Fatal("expected executor error to propagate")
 	}
 }
+func TestSubmitPlanAdvertisesSchema(t *testing.T) {
+	r, _ := newRegistry(t)
+	for _, d := range r.Definitions() {
+		if d.Name != "submit_plan" {
+			continue
+		}
+		var schema struct {
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.Unmarshal([]byte(d.Parameters), &schema); err != nil {
+			t.Fatalf("submit_plan parameters are not valid JSON: %v", err)
+		}
+		if len(schema.Properties) == 0 {
+			t.Fatal("submit_plan must advertise the plan schema")
+		}
+		return
+	}
+	t.Fatal("submit_plan is not registered")
+}

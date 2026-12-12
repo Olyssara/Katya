@@ -340,6 +340,28 @@ func TestInvestigateNoActionNeeded(t *testing.T) {
 	}
 }
 
+func TestDecodePlan(t *testing.T) {
+	raw, err := json.Marshal(validPlan(time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodePlan(raw); err != nil {
+		t.Fatalf("direct plan: %v", err)
+	}
+	if _, err := decodePlan([]byte(`{"plan":` + string(raw) + `}`)); err != nil {
+		t.Fatalf("wrapped plan: %v", err)
+	}
+	for _, bad := range []string{
+		`{"root_cause":"x","surprise":1}`,
+		`{"plan":{"plan":` + string(raw) + `}}`,
+		`{"note":"no plan here"}`,
+	} {
+		if _, err := decodePlan([]byte(bad)); err == nil {
+			t.Fatalf("accepted an invalid plan: %s", bad)
+		}
+	}
+}
+
 type fakeToolSkillLoader struct {
 	content string
 	err     error

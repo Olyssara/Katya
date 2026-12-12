@@ -31,7 +31,9 @@ for step < max_steps && tokens < budget:
     else: handle final / ask_admin
 ```
 
-Refusals are returned to the model as tool results so it can adapt, and are audited.
+Refusals are returned to the model as tool results so it can adapt, and are audited. A submitted plan is validated before the loop ends; a rejection from `planner.Validate` (forbidden step, expired TTL, bad schema) is fed back the same way so the model can submit an allowed plan, conclude `no_action_needed`, or ask the admin instead of failing the incident.
+
+`submit_plan` advertises the plan JSON Schema (`planner.Schema`), so the model is not guessing field names or nesting.
 
 ## 4. Built-in tools
 

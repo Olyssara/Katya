@@ -27,6 +27,9 @@ type Config struct {
 	PolicyContext policy.Context
 	MaxSteps      int
 	SystemPrompt  string
+	// ValidatePlan checks a submitted plan before the loop ends. A rejection
+	// is fed back to the model like a tool refusal so it can adapt.
+	ValidatePlan func(json.RawMessage) error
 }
 
 // Result is the loop outcome. Exactly one of Final, Plan, Question is set;
@@ -91,6 +94,16 @@ func Run(ctx context.Context, cfg Config, userMessage string) (Result, error) {
 				result := Result{Steps: step, Messages: messages}
 				switch call.Function.Name {
 				case "submit_plan":
+					if cfg.ValidatePlan != nil {
+						if err := cfg.ValidatePlan(json.RawMessage(payload)); err != nil {
+							slog.Info("agent plan rejected", "step", step, "reason", err)
+							messages = append(messages, llm.Message{
+								Role: "tool", ToolCallID: call.ID,
+								Content: "error: plan rejected: " + err.Error(),
+							})
+							continue
+						}
+					}
 					result.Plan = json.RawMessage(payload)
 				case "ask_admin":
 					var q struct {
@@ -176,12 +189,16 @@ func toolDefinitions(registry *tools.Registry) []llm.Tool {
 	defs := registry.Definitions()
 	out := make([]llm.Tool, 0, len(defs))
 	for _, d := range defs {
+		params := json.RawMessage(`{"type":"object"}`)
+		if d.Parameters != "" {
+			params = json.RawMessage(d.Parameters)
+		}
 		out = append(out, llm.Tool{
 			Type: "function",
 			Function: llm.FunctionDef{
 				Name:        d.Name,
 				Description: d.Description,
-				Parameters:  json.RawMessage(`{"type":"object"}`),
+				Parameters:  params,
 			},
 		})
 	}

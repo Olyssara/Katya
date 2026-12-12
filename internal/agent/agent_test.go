@@ -232,6 +232,37 @@ func TestRunFeedsLocalToolResult(t *testing.T) {
 	}
 }
 
+func TestRunFeedsPlanRejectionBack(t *testing.T) {
+	chat := &fakeChat{responses: []llm.Response{
+		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+			toolCall("c1", "submit_plan", `{"root_cause":"bad"}`),
+		}}},
+		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+			toolCall("c2", "no_action_needed", `{"summary":"nothing safe to do"}`),
+		}}},
+	}}
+	cfg := newConfig(chat, &fakeExec{})
+	var rejected int
+	cfg.ValidatePlan = func(json.RawMessage) error {
+		rejected++
+		return fmt.Errorf("step 1 is forbidden")
+	}
+	result, err := Run(context.Background(), cfg, "go")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if rejected != 1 {
+		t.Fatalf("validator calls = %d, want 1", rejected)
+	}
+	if !result.NoAction || result.Plan != nil {
+		t.Fatalf("result = %+v, want the follow-up no-action conclusion", result)
+	}
+	last := chat.requests[1].Messages[len(chat.requests[1].Messages)-1]
+	if last.Role != "tool" || !strings.Contains(last.Content, "plan rejected") {
+		t.Fatalf("rejection not fed back: %+v", last)
+	}
+}
+
 func TestRunStepBudget(t *testing.T) {
 	chat := &fakeChat{responses: []llm.Response{
 		{Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{toolCall("c", "unit_status", `{"unit":"nginx.service"}`)}}},
@@ -273,6 +304,11 @@ func TestToolDefinitionsShape(t *testing.T) {
 		var schema map[string]any
 		if err := json.Unmarshal(d.Function.Parameters, &schema); err != nil || schema["type"] != "object" {
 			t.Fatalf("bad parameters schema: %s", d.Function.Parameters)
+		}
+		if d.Function.Name == "submit_plan" {
+			if _, ok := schema["properties"]; !ok {
+				t.Fatalf("submit_plan schema lost its properties: %s", d.Function.Parameters)
+			}
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/ClayzaAubert/Katya/internal/mcpx"
+	"github.com/ClayzaAubert/Katya/internal/planner"
 	"github.com/ClayzaAubert/Katya/internal/policy"
 )
 
@@ -33,7 +34,8 @@ type Executor interface {
 type Definition struct {
 	Name        string
 	Description string
-	Control     bool // handled by the agent loop, never executed
+	Parameters  string // JSON Schema; empty means {"type":"object"}
+	Control     bool   // handled by the agent loop, never executed
 }
 
 // Result is returned to the model. A policy refusal is a normal result, not
@@ -357,7 +359,7 @@ func (r *Registry) register() {
 			return policy.Action{Tool: "ssh_exec", Argv: v.Argv}, nil
 		})
 	r.add(Definition{Name: "ask_admin", Description: "ask the admin a question (pauses the incident)", Control: true}, nil)
-	r.add(Definition{Name: "submit_plan", Description: "submit a structured plan for approval", Control: true}, nil)
+	r.add(Definition{Name: "submit_plan", Description: "submit a structured plan for approval; the arguments are the plan object itself, not wrapped in a \"plan\" key", Parameters: planner.Schema, Control: true}, nil)
 	r.add(Definition{Name: "no_action_needed", Description: "conclude that the service is healthy and no change is needed", Control: true}, nil)
 	r.add(Definition{Name: "report", Description: "final report", Control: true}, nil)
 }
